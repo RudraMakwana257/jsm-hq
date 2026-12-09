@@ -1,14 +1,15 @@
 // Per-CLI differences: which files HQ writes into the agent's folder and how
-// the agent is launched. Everything else (hooks → state, Team MCP, delivery)
-// is shared — Codex and Claude Code send the same hook payloads.
+// the agent is launched. Claude Code and Codex share lifecycle hooks.
 
-import { agentWrite } from "./lib/agentFs";
+import { chmodSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { agentPath, agentRead, agentWrite } from "./lib/agentFs";
 import type { AgentCli, AgentConfig, HqConfig } from "../src/data/types";
 import { adoptRoleFile, excludeFromGit, HOOK_SCRIPT, type RoleExtras, hookCommand, hookScriptFor, hqUrl, MCP_CONFIG, roleMd, writeClaudeFiles, writeHookScript } from "./agentFiles";
-import { run } from "./lib/exec";
+import { run, shq } from "./lib/exec";
 
 export interface Launch {
-  sbxAgent: string; // agent name for `sbx run`
+  sbxAgent?: string; // agent name for `sbx run`, absent for Local-only CLIs
   args: string[]; // the CLI's own arguments (not shell-quoted)
 }
 
@@ -79,7 +80,81 @@ const codex: CliAdapter = {
   },
 };
 
-export const adapters: Record<AgentCli, CliAdapter> = { claude, codex };
+// ---------------------------------------------------------------- Local CLIs
 
-/** The command a Local-mode agent runs on the host. */
-export const localBinary: Record<AgentCli, string> = { claude: "claude", codex: "codex" };
+const generated = "// Written by JSM HQ (git-excluded)";
+const agyRole = ".jsmhq-agy-role.mjs";
+const agyHooks = ".agents/hooks.json";
+const agyMcp = ".agents/mcp_config.json";
+const openCodeRole = ".jsmhq-opencode-role.md";
+const openCodeConfig = "opencode.jsonc";
+
+async function excludeLocalFiles(dir: string, paths: string[]) {
+  const tracked = await run("git", ["ls-files", "--", ...paths], { cwd: dir });
+  if (!tracked.ok || tracked.stdout.trim()) throw new Error("HQ can't write its integration files over tracked files in this workspace.");
+  excludeFromGit(dir, paths);
+  for (const file of paths) {
+    const ignored = await run("git", ["check-ignore", "--", file], { cwd: dir });
+    if (!ignored.ok) throw new Error(`HQ can't exclude ${file} from Git. Use a managed clone or add it to your local Git excludes.`);
+  }
+}
+
+function readWorkspaceJson(dir: string, path: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(agentRead(dir, path) ?? "{}");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${path} must contain a JSON object.`);
+  return value as Record<string, unknown>;
+}
+
+function writeLocalConfig(dir: string, file: string, contents: string) {
+  agentWrite(dir, file, contents, { mode: 0o600 });
+  if (process.platform !== "win32") chmodSync(agentPath(dir, file), 0o600);
+}
+
+const mcpHeaders = (agent: AgentConfig, token: string) => ({ Authorization: `Bearer ${token}`, "X-HQ-Agent": agent.id });
+const modelArgs = (agent: AgentConfig) => {
+  const model = agent.model.trim();
+  return model && !/^default$/i.test(model) ? ["--model", model] : [];
+};
+
+const agy: CliAdapter = {
+  async writeFiles(dir, agent, cfg, token, extras = {}) {
+    await excludeLocalFiles(dir, [agyRole, agyHooks, agyMcp]);
+    const hooks = readWorkspaceJson(dir, agyHooks);
+    const mcp = readWorkspaceJson(dir, agyMcp);
+    const ownRole = await adoptRoleFile(dir);
+    const inject = { injectSteps: [{ systemMessage: { systemMessage: roleMd(agent, cfg, { ...extras, ownRole }) } }] };
+    const script = join(dir, agyRole);
+    const command = process.platform === "win32" ? `node "${script}"` : `node ${shq(script)}`;
+    hooks["jsmhq-role"] = { SessionStart: [{ type: "command", command, timeout: 5 }] };
+    const servers = (mcp.mcpServers ?? {}) as Record<string, unknown>;
+    mcp.mcpServers = { ...servers, hq: { serverUrl: `${hqUrl(agent, cfg.project.hqPort)}/mcp`, headers: mcpHeaders(agent, token), timeoutSeconds: 10 } };
+    agentWrite(dir, agyRole, `${generated}\nconsole.log(JSON.stringify(${JSON.stringify(inject)}));\n`);
+    agentWrite(dir, agyHooks, JSON.stringify(hooks, null, 2) + "\n", { mode: 0o600 });
+    writeLocalConfig(dir, agyMcp, JSON.stringify(mcp, null, 2) + "\n");
+  },
+  launch(agent) {
+    return { args: modelArgs(agent) };
+  },
+};
+
+const opencode: CliAdapter = {
+  async writeFiles(dir, agent, cfg, token, extras = {}) {
+    await excludeLocalFiles(dir, [openCodeConfig, openCodeRole]);
+    const current = agentRead(dir, openCodeConfig);
+    if (existsSync(join(dir, "opencode.json")) || (current !== null && !current.startsWith(generated)))
+      throw new Error("This workspace has its own OpenCode config. Select a workspace without an OpenCode project config to enable HQ's Team MCP.");
+    const ownRole = await adoptRoleFile(dir);
+    const config = {
+      instructions: [openCodeRole],
+      skills: ["./.agents/skills"],
+      mcp: { servers: { hq: { type: "remote", url: `${hqUrl(agent, cfg.project.hqPort)}/mcp`, oauth: false, protocol: "legacy", codemode: false, headers: mcpHeaders(agent, token) } } },
+    };
+    agentWrite(dir, openCodeRole, roleMd(agent, cfg, { ...extras, ownRole }));
+    writeLocalConfig(dir, openCodeConfig, `${generated}\n${JSON.stringify(config, null, 2)}\n`);
+  },
+  launch(agent) {
+    return { args: ["mini", "--standalone", ...modelArgs(agent)] };
+  },
+};
+
+export const adapters: Record<AgentCli, CliAdapter> = { claude, codex, agy, opencode };
