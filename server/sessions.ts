@@ -492,7 +492,7 @@ export class Sessions {
     const lines = screen.split("\n");
     const footer = lines.at(-1) ?? "";
     if (/esc (?:to )?(?:interrupt|stop|cancel)/i.test(footer)) return "working";
-    if (cli === "opencode" && /ctrl\+p menu\s*$/.test(footer) &&
+    if (cli === "opencode" && !/^Default · Default model\b/i.test(footer) && /ctrl\+p menu\s*$/.test(footer) &&
         /^┃(?: Ask anything, \/ for commands, @ for context…)?$/.test(lines.at(-2) ?? "")) return "idle";
     if (cli === "agy" && /^\? for shortcuts/.test(footer) &&
         /^>(?: [A-Za-z-]+ mode: .*shift\+tab to cycle\))?$/.test(lines.at(-3) ?? "")) return "idle";
