@@ -364,20 +364,33 @@ export class Sessions {
     const name = this.name(agentId);
     if (agent && localOnlyCli(agent.cli) && await this.localCliScreen(agent.cli, name) !== "idle") return false;
     if (!(await this.backend.type(name, text))) return false;
-    await new Promise((r) => setTimeout(r, 200));
-    const entered = await this.backend.enter(name);
-    if (entered && agent?.cli === "opencode") {
-      // Mini can swallow the first Enter while a paste is settling.
-      // Retry only when the same text is still in its normal input field.
-      await new Promise((r) => setTimeout(r, 1000));
-      const lines = (await this.backend.screenText(name, 20)).split("\n");
-      if (/ctrl\+p menu$/.test(lines.pop() ?? "") && !lines.some((line) => /esc stop/i.test(line))) {
-        const draft: string[] = [];
-        while (lines.at(-1)?.startsWith("┃")) draft.unshift(lines.pop()!.slice(1));
-        if (draft.join("").replace(/\s/g, "") === text.replace(/\s/g, "")) await this.backend.enter(name);
+    if (agent?.cli === "opencode") {
+      // Mini batches pasted input. Wait for the full draft before submitting it.
+      const wanted = text.replace(/\s/g, "");
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (await this.openCodeHasDraft(name, wanted)) {
+          const entered = await this.backend.enter(name);
+          if (!entered) return false;
+          await new Promise((r) => setTimeout(r, 1000));
+          if (await this.openCodeHasDraft(name, wanted)) await this.backend.enter(name);
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 500));
       }
+      // The terminal received the text. Leave it there for the user to submit
+      // if Mini did not render a recognizable draft.
+      return true;
     }
-    return entered;
+    await new Promise((r) => setTimeout(r, 200));
+    return this.backend.enter(name);
+  }
+
+  private async openCodeHasDraft(name: string, wanted: string) {
+    const lines = (await this.backend.screenText(name, 40)).split("\n");
+    if (!/ctrl\+p menu$/.test(lines.pop() ?? "") || lines.some((line) => /esc stop/i.test(line))) return false;
+    const draft: string[] = [];
+    while (lines.at(-1)?.startsWith("┃")) draft.unshift(lines.pop()!.slice(1));
+    return draft.join("").replace(/\s/g, "") === wanted;
   }
 
   async pressEnter(agentId: string): Promise<boolean> {
