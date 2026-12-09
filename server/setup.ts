@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { arch, cpus, platform, release, totalmem } from "node:os";
 import type { AgentConfig, SetupCheck, SetupFix, SetupState } from "../src/data/types";
 import { usesTmux } from "./backends";
+import { resolveCommand } from "./backends/pty";
 import { parseCliJson, sandboxList } from "./lib/json";
 import { has, run } from "./lib/exec";
 import type { RepoInfo } from "./repo";
@@ -202,7 +203,8 @@ async function checkOpenAiSecret(sbxOk: boolean): Promise<Check> {
 
 async function checkExtraCli(id: "agy" | "opencode"): Promise<Check> {
   const base = { id, label: id === "agy" ? "Antigravity CLI (Local mode)" : "OpenCode CLI (Local mode)", neededFor: "local" as const };
-  const version = await run(id, ["--version"], { timeoutMs: 30_000 });
+  const probe = await resolveCommand(id, ["--version"]).catch(() => ({ file: id, args: ["--version"] }));
+  const version = await run(probe.file, probe.args, { timeoutMs: 30_000 });
   if (version.ok && (id !== "opencode" || /^(?:opencode\s+)?v?(?:[2-9]|[1-9]\d+)\./i.test(version.stdout.trim())))
     return { ...base, status: "ok", detail: version.stdout.trim(), fix: null };
   return {

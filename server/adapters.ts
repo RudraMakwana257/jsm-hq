@@ -110,11 +110,40 @@ function writeLocalConfig(dir: string, file: string, contents: string) {
   if (process.platform !== "win32") chmodSync(agentPath(dir, file), 0o600);
 }
 
-const mcpHeaders = (agent: AgentConfig, token: string) => ({ Authorization: `Bearer ${token}`, "X-HQ-Agent": agent.id });
+export const TEAM_MCP_ENV = "JSMHQ_TEAM_MCP_TOKEN";
 const modelArgs = (agent: AgentConfig) => {
   const model = agent.model.trim();
   return model && !/^default$/i.test(model) ? ["--model", model] : [];
 };
+
+// Antigravity's workspace MCP headers do not expand environment variables.
+const agyMcpBridge = `
+const { createInterface } = require("node:readline");
+const [url, agent] = process.argv.slice(1);
+const token = process.env.${TEAM_MCP_ENV};
+if (!token) process.exit(1);
+const headers = {
+  authorization: "Bearer " + token,
+  "x-hq-agent": agent,
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+};
+(async () => {
+  for await (const line of createInterface({ input: process.stdin })) {
+    let request;
+    try { request = JSON.parse(line); } catch { continue; }
+    try {
+      const response = await fetch(url, { method: "POST", headers, body: line, signal: AbortSignal.timeout(15000) });
+      if (response.status === 202 || response.status === 204) continue;
+      if (!response.ok) throw new Error();
+      console.log(JSON.stringify(await response.json()));
+    } catch {
+      if (request?.id !== undefined)
+        console.log(JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32000, message: "HQ Team MCP request failed" } }));
+    }
+  }
+})();
+`;
 
 // The official Shell sandbox gives Antigravity a persistent guest home.
 const agySandboxLaunch = [
@@ -132,7 +161,7 @@ const agySandboxLaunch = [
 ].join("\n");
 
 const agy: CliAdapter = {
-  async writeFiles(dir, agent, cfg, token, extras = {}) {
+  async writeFiles(dir, agent, cfg, _token, extras = {}) {
     await excludeLocalFiles(dir, [agyRole, agyHooks, agyMcp]);
     const hooks = readWorkspaceJson(dir, agyHooks);
     const mcp = readWorkspaceJson(dir, agyMcp);
@@ -142,7 +171,7 @@ const agy: CliAdapter = {
     const command = agent.mode === "local" && process.platform === "win32" ? `node "${script}"` : `node ${shq(script)}`;
     hooks["jsmhq-role"] = { SessionStart: [{ type: "command", command, timeout: 5 }] };
     const servers = (mcp.mcpServers ?? {}) as Record<string, unknown>;
-    mcp.mcpServers = { ...servers, hq: { serverUrl: `${hqUrl(agent, cfg.project.hqPort)}/mcp`, headers: mcpHeaders(agent, token), timeoutSeconds: 10 } };
+    mcp.mcpServers = { ...servers, hq: { command: "node", args: ["-e", agyMcpBridge, `${hqUrl(agent, cfg.project.hqPort)}/mcp`, agent.id] } };
     agentWrite(dir, agyRole, `${generated}\nconsole.log(JSON.stringify(${JSON.stringify(inject)}));\n`);
     agentWrite(dir, agyHooks, JSON.stringify(hooks, null, 2) + "\n", { mode: 0o600 });
     writeLocalConfig(dir, agyMcp, JSON.stringify(mcp, null, 2) + "\n");
@@ -155,7 +184,7 @@ const agy: CliAdapter = {
 };
 
 const opencode: CliAdapter = {
-  async writeFiles(dir, agent, cfg, token, extras = {}) {
+  async writeFiles(dir, agent, cfg, _token, extras = {}) {
     await excludeLocalFiles(dir, [openCodeConfig, openCodeRole]);
     const current = agentRead(dir, openCodeConfig);
     if (existsSync(join(dir, "opencode.json")) || (current !== null && !current.startsWith(generated)))
@@ -164,7 +193,7 @@ const opencode: CliAdapter = {
     const config = {
       instructions: [openCodeRole],
       skills: ["./.agents/skills"],
-      mcp: { servers: { hq: { type: "remote", url: `${hqUrl(agent, cfg.project.hqPort)}/mcp`, oauth: false, protocol: "legacy", codemode: false, headers: mcpHeaders(agent, token) } } },
+      mcp: { servers: { hq: { type: "remote", url: `${hqUrl(agent, cfg.project.hqPort)}/mcp`, oauth: false, protocol: "legacy", codemode: false, headers: { Authorization: `Bearer {env:${TEAM_MCP_ENV}}`, "X-HQ-Agent": agent.id } } } },
     };
     agentWrite(dir, openCodeRole, roleMd(agent, cfg, { ...extras, ownRole }));
     writeLocalConfig(dir, openCodeConfig, `${generated}\n${JSON.stringify(config, null, 2)}\n`);
