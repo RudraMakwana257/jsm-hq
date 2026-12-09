@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { nextAgentName } from "../../data/names";
-import { CLI_LABEL, localOnlyCli, type AgentCli, type AgentConfig, type AgentMode } from "../../data/types";
+import { CLI_LABEL, usesScreenTracking, type AgentCli, type AgentConfig, type AgentMode } from "../../data/types";
 import { officeActions, useOffice } from "../../store/office";
 import { agentPalette } from "../../theme/tokens";
 import { Field, Portrait, SectionTitle } from "../kit";
@@ -12,7 +12,7 @@ export function CliSelect({ value, onChange }: { value: AgentCli; onChange: (v: 
     <select className="field" value={value} onChange={(e) => onChange(e.target.value as AgentCli)} aria-label="Coding agent">
       {(Object.keys(CLI_LABEL) as AgentCli[]).map((c) => (
         <option key={c} value={c}>
-          {CLI_LABEL[c]}{localOnlyCli(c) ? " · Local" : ""}
+          {CLI_LABEL[c]}
         </option>
       ))}
     </select>
@@ -65,7 +65,7 @@ function AgentRow({ agent, expanded, onToggle, onRemove }: { agent: AgentConfig;
         </Field>
         <Field label="Runs in">
           <select className="field" value={agent.mode} onChange={(e) => set({ mode: e.target.value as AgentMode })}>
-            <option value="sandbox" disabled={localOnlyCli(agent.cli)}>Sandbox</option>
+            <option value="sandbox">Sandbox</option>
             <option value="local">Local</option>
           </select>
         </Field>
@@ -108,7 +108,7 @@ function AgentRow({ agent, expanded, onToggle, onRemove }: { agent: AgentConfig;
               className="field"
               value={agent.model}
               placeholder={`${CLI_LABEL[agent.cli]} default`}
-              list={localOnlyCli(agent.cli) ? undefined : `${agent.cli}-models`}
+              list={usesScreenTracking(agent.cli) ? undefined : `${agent.cli}-models`}
               onCommit={(v) => set({ model: v.trim() })}
             />
           </Field>
@@ -148,7 +148,7 @@ function AddAgent() {
   const team = useOffice((s) => s.snap?.config.team) ?? [];
   const suggested = nextAgentName(team.map((a) => a.name));
   const add = () => {
-    officeActions.addAgent({ name: name.trim() || suggested, role, cli, mode: localOnlyCli(cli) ? "local" : mode });
+    officeActions.addAgent({ name: name.trim() || suggested, role, cli, mode });
     setName("");
   };
   return (
@@ -171,8 +171,8 @@ function AddAgent() {
           <CliSelect value={cli} onChange={setCli} />
         </Field>
         <Field label="Runs in">
-          <select className="field" value={localOnlyCli(cli) ? "local" : mode} onChange={(e) => setMode(e.target.value as AgentMode)}>
-            <option value="sandbox" disabled={localOnlyCli(cli)}>Sandbox</option>
+          <select className="field" value={mode} onChange={(e) => setMode(e.target.value as AgentMode)}>
+            <option value="sandbox">Sandbox</option>
             <option value="local">Local</option>
           </select>
         </Field>

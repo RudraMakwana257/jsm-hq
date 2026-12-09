@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { stackSkills } from "../src/data/stack";
 import { hasHqSkills, prepareSkills } from "./skills";
 import { resolve, sep } from "node:path";
-import { CLI_LABEL, HOST_TERMINAL, localOnlyCli, type AgentCli, type SetupCheckId, type WorkspaceInfo } from "../src/data/types";
+import { CLI_LABEL, HOST_TERMINAL, usesScreenTracking, type AgentCli, type SetupCheckId, type WorkspaceInfo } from "../src/data/types";
 import { adapters } from "./adapters";
 import type { Hub } from "./hub";
 import { sessionBackend, type LaunchSpec, type TermHandle } from "./backends";
@@ -92,7 +92,6 @@ export class Sessions {
       hub.activity("session", id, `${agent.name} could not start: ${detail.split("\n")[0]}`);
     };
     if (!setup.checks.find((c) => c.id === "tmux" && c.status === "ok")) return fail("tmux is not installed. See the setup checklist.");
-    if (agent.mode === "sandbox" && localOnlyCli(agent.cli)) return fail("This CLI runs in Local mode. Change the mode in Team Settings.");
     if (agent.mode === "sandbox" && !setup.sandboxReady) return fail("Docker Sandboxes isn't ready on this machine. Finish the setup checklist, or switch this agent to Local mode.");
     const check = (cid: string) => setup.checks.find((c) => c.id === cid)?.status;
     if (agent.mode === "local" && check(agent.cli) !== "ok") return fail(`${CLI_LABEL[agent.cli]} isn't ready. See the setup checklist.`);
@@ -362,7 +361,7 @@ export class Sessions {
   async typeInto(agentId: string, text: string): Promise<boolean> {
     const agent = this.hub.cfg(agentId);
     const name = this.name(agentId);
-    if (agent && localOnlyCli(agent.cli) && await this.localCliScreen(agent.cli, name) !== "idle") return false;
+    if (agent && usesScreenTracking(agent.cli) && await this.agentScreen(agent.cli, name) !== "idle") return false;
     if (!(await this.backend.type(name, text))) return false;
     if (agent?.cli === "opencode") {
       // Mini batches pasted input. Wait for the full draft before submitting it.
@@ -464,10 +463,10 @@ export class Sessions {
           if (st.session.state !== "running") {
             this.hub.setSession(agent.id, { state: "running", detail: null, workspace: workspaceFor(agent, this.hub.slug) });
             this.hub.setStatus(agent.id, { note: "Reattached" });
-            if (!localOnlyCli(agent.cli)) this.onSessionReattached(agent.id);
+            if (!usesScreenTracking(agent.cli)) this.onSessionReattached(agent.id);
           }
           if (agent.cli === "codex") await this.watchCodexScreen(agent.id, name);
-          if (localOnlyCli(agent.cli)) await this.watchLocalCli(agent.id, agent.cli, name);
+          if (usesScreenTracking(agent.cli)) await this.watchAgentScreen(agent.id, agent.cli, name);
           else await this.reconcileFromScreen(agent.id, agent.cli, name);
         } else if (st.session.state === "running") {
           this.detach(agent.id);
@@ -487,7 +486,7 @@ export class Sessions {
     }, 3000);
   }
 
-  private async localCliScreen(cli: AgentCli, name: string) {
+  private async agentScreen(cli: AgentCli, name: string) {
     const screen = await this.backend.screenText(name, 16);
     const lines = screen.split("\n");
     const footer = lines.at(-1) ?? "";
@@ -500,8 +499,8 @@ export class Sessions {
     return null;
   }
 
-  private async watchLocalCli(id: string, cli: AgentCli, name: string) {
-    const state = await this.localCliScreen(cli, name);
+  private async watchAgentScreen(id: string, cli: AgentCli, name: string) {
+    const state = await this.agentScreen(cli, name);
     const st = this.hub.status(id);
     if (!state || !st || st.session.state !== "running") return;
     if (state === "idle") this.onSessionReattached(id);

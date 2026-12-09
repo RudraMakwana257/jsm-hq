@@ -143,10 +143,16 @@ async function checkGh(brew: boolean): Promise<Check> {
       detail: "Not installed.",
       fix: fix(os === "darwin" ? "brew install gh" : os === "win32" ? "winget install --id GitHub.cli" : "sudo apt install gh", os === "darwin" ? brew : os === "win32", "https://cli.github.com"),
     };
-  const r = await run("gh", ["auth", "status"], { timeoutMs: 10_000 });
+  const r = await run("gh", ["auth", "status"], { timeoutMs: 30_000 });
   const out = r.stdout + r.stderr;
   if (r.ok) return { ...base, status: "ok", detail: `Signed in as ${out.match(/account (\S+)/)?.[1] ?? "you"}`, fix: null };
-  return { ...base, status: "missing", detail: "Not signed in.", fix: fix("gh auth login", true, "https://cli.github.com/manual/gh_auth_login") };
+  const loggedOut = /not logged in|failed to log in|not authenticated|invalid token/i.test(out);
+  return {
+    ...base,
+    status: loggedOut ? "missing" : "warning",
+    detail: loggedOut ? "Not signed in." : "Could not verify GitHub authentication. Check again once GitHub is reachable.",
+    fix: fix("gh auth login", true, "https://cli.github.com/manual/gh_auth_login"),
+  };
 }
 
 function checkRemote(repo: RepoInfo): Check {
@@ -211,7 +217,7 @@ async function checkExtraCli(id: "agy" | "opencode"): Promise<Check> {
 /** Add setup checks for the CLIs selected by the team. */
 export async function runSetupChecks(repo: RepoInfo, team: AgentConfig[] = []): Promise<SetupState> {
   const brew = os === "darwin" && (await has("brew"));
-  const extraClis = (["agy", "opencode"] as const).filter((id) => team.some((agent) => agent.cli === id));
+  const extraClis = (["agy", "opencode"] as const).filter((id) => team.some((agent) => agent.cli === id && agent.mode === "local"));
   const [osCheck, sbx, tmux, claude, gh, extraChecks] = await Promise.all([
     checkOs(), checkSbx(brew), checkTmux(brew), checkClaude(), checkGh(brew), Promise.all(extraClis.map(checkExtraCli)),
   ]);

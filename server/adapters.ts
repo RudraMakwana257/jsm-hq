@@ -116,6 +116,21 @@ const modelArgs = (agent: AgentConfig) => {
   return model && !/^default$/i.test(model) ? ["--model", model] : [];
 };
 
+// The official Shell sandbox gives Antigravity a persistent guest home.
+const agySandboxLaunch = [
+  'if ! test -x "$HOME/.local/bin/agy"; then',
+  '  installer=$(mktemp) || exit 1',
+  `  trap 'rm -f "$installer"' EXIT`,
+  '  if ! curl -fSL --max-time 120 https://antigravity.google/cli/install.sh -o "$installer" || ! bash "$installer"; then',
+  '    echo "Antigravity installation failed. Check this sandbox’s network policy and restart the agent." >&2',
+  '    exit 1',
+  '  fi',
+  '  rm -f "$installer"',
+  '  trap - EXIT',
+  'fi',
+  'exec "$HOME/.local/bin/agy" "$@"',
+].join("\n");
+
 const agy: CliAdapter = {
   async writeFiles(dir, agent, cfg, token, extras = {}) {
     await excludeLocalFiles(dir, [agyRole, agyHooks, agyMcp]);
@@ -123,8 +138,8 @@ const agy: CliAdapter = {
     const mcp = readWorkspaceJson(dir, agyMcp);
     const ownRole = await adoptRoleFile(dir);
     const inject = { injectSteps: [{ systemMessage: { systemMessage: roleMd(agent, cfg, { ...extras, ownRole }) } }] };
-    const script = join(dir, agyRole);
-    const command = process.platform === "win32" ? `node "${script}"` : `node ${shq(script)}`;
+    const script = agent.mode === "sandbox" ? `./${agyRole}` : join(dir, agyRole);
+    const command = agent.mode === "local" && process.platform === "win32" ? `node "${script}"` : `node ${shq(script)}`;
     hooks["jsmhq-role"] = { SessionStart: [{ type: "command", command, timeout: 5 }] };
     const servers = (mcp.mcpServers ?? {}) as Record<string, unknown>;
     mcp.mcpServers = { ...servers, hq: { serverUrl: `${hqUrl(agent, cfg.project.hqPort)}/mcp`, headers: mcpHeaders(agent, token), timeoutSeconds: 10 } };
@@ -133,7 +148,9 @@ const agy: CliAdapter = {
     writeLocalConfig(dir, agyMcp, JSON.stringify(mcp, null, 2) + "\n");
   },
   launch(agent) {
-    return { args: modelArgs(agent) };
+    return agent.mode === "sandbox"
+      ? { sbxAgent: "shell", args: ["-c", agySandboxLaunch, "jsmhq-agy", ...modelArgs(agent)] }
+      : { args: modelArgs(agent) };
   },
 };
 
@@ -153,7 +170,7 @@ const opencode: CliAdapter = {
     writeLocalConfig(dir, openCodeConfig, `${generated}\n${JSON.stringify(config, null, 2)}\n`);
   },
   launch(agent) {
-    return { args: ["mini", "--standalone", ...modelArgs(agent)] };
+    return { sbxAgent: "opencode", args: ["mini", "--standalone", ...modelArgs(agent)] };
   },
 };
 

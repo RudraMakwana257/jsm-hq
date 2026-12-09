@@ -1,6 +1,6 @@
 // Browser commands → server actions. Names match OfficeDataSource methods.
 
-import { isAgentCli, localOnlyCli, SERVICE_KEYS, type AgentCli, type AgentConfig, type AgentPatch, type ReviewTool, type WelcomeInput, type NewMcpServer, type Board, type NewAgentInput, type ProjectConfig, type RemoveAgentOptions, type SandboxSettings, type SetupCheckId, type WorkflowPatch } from "../src/data/types";
+import { isAgentCli, usesScreenTracking, SERVICE_KEYS, type AgentCli, type AgentConfig, type AgentPatch, type ReviewTool, type WelcomeInput, type NewMcpServer, type Board, type NewAgentInput, type ProjectConfig, type RemoveAgentOptions, type SandboxSettings, type SetupCheckId, type WorkflowPatch } from "../src/data/types";
 import { LEAD_NAME, OFFICE_NAME_MAX } from "../src/data/names";
 import { detectStack, STACK_CATEGORIES, stackSkills, stackTool, type StackChoice, type StackConfig } from "../src/data/stack";
 import { findPackages } from "./stackDetect";
@@ -92,7 +92,7 @@ export function makeCommands(hub: Hub, sessions: Sessions, planner: Planner, inb
       const agent = newAgent(id, name, str(input.role, 40).trim() || "Developer", color, false);
       agent.cli = isAgentCli(input.cli) ? input.cli : "claude";
       agent.model = str(input.model, 60).trim();
-      agent.mode = input.mode === "local" || localOnlyCli(agent.cli) ? "local" : "sandbox";
+      agent.mode = input.mode === "local" ? "local" : "sandbox";
       const lead = team().find((a) => a.isLead);
       if (lead) agent.sandbox = structuredClone(lead.sandbox);
       team().push(agent);
@@ -116,7 +116,6 @@ export function makeCommands(hub: Hub, sessions: Sessions, planner: Planner, inb
         // Model names don't carry over between CLIs.
         if (typeof p.model !== "string") agent.model = "";
       }
-      if (localOnlyCli(agent.cli)) agent.mode = "local";
       if (Array.isArray(p.skills)) agent.skills = p.skills.map((s) => str(s, 60)).filter(Boolean);
       if (p.workspacePath !== undefined) agent.workspacePath = p.workspacePath ? str(p.workspacePath, 500).trim() || null : null;
       hub.configChanged();
@@ -261,7 +260,7 @@ export function makeCommands(hub: Hub, sessions: Sessions, planner: Planner, inb
         used.add(id);
         const agent = newAgent(id, clean, isLead ? "Lead" : str(role, 40).trim() || "Developer", agentPalette[used.size - 1] ?? agentPalette[0], isLead);
         agent.cli = agentCli;
-        if (localOnlyCli(agentCli)) agent.mode = "local";
+        if (usesScreenTracking(agentCli)) agent.mode = "local";
         return agent;
       };
       const lead = make(input.lead?.name ?? LEAD_NAME, "Lead", cli(input.lead?.cli), true);

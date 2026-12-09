@@ -30,7 +30,7 @@ export type AgentCli = "claude" | "codex" | "agy" | "opencode";
 
 export const CLI_LABEL: Record<AgentCli, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity (agy)", opencode: "OpenCode" };
 
-export const localOnlyCli = (cli: AgentCli) => cli === "agy" || cli === "opencode";
+export const usesScreenTracking = (cli: AgentCli) => cli === "agy" || cli === "opencode";
 export const isAgentCli = (cli: unknown): cli is AgentCli => typeof cli === "string" && Object.hasOwn(CLI_LABEL, cli);
 
 export interface AgentConfig {

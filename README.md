@@ -46,7 +46,7 @@ npx @therealjsmastery/jsm-hq@latest
 
 ### Antigravity and OpenCode
 
-Select **Antigravity (agy)** or **OpenCode** in Welcome or **Settings → Team**. Both run in **Local** mode and use the CLI credentials on your machine. Antigravity may ask you to trust the agent's folder on first launch. OpenCode uses the OpenCode 2 mini terminal and needs a connected model provider. Leave the model field blank to use the CLI default.
+Select **Antigravity (agy)** or **OpenCode** in Welcome or **Settings → Team**. Both support **Local** and **Sandbox** mode. Local agents use the CLI credentials on your machine. Sandbox agents authenticate separately inside their guest. OpenCode uses Docker's OpenCode sandbox with OpenCode 2 Mini. Antigravity uses the Shell sandbox and installs the official CLI in the guest on first launch. For the first Antigravity Sandbox start, allow `antigravity.google`, `antigravity-cli-auto-updater-974169037036.us-central1.run.app`, and `storage.googleapis.com` in that agent’s sandbox network settings if your policy blocks them. Allow the chosen provider’s sign-in and model endpoints as needed. If Antigravity asks you to trust the workspace, approve the prompt in its terminal. Leave the model field blank to use the CLI default.
 
 To run this checkout against your own project:
 
